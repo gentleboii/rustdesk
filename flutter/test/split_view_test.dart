@@ -378,21 +378,45 @@ void _expectPoint(Point? actual, Offset expected, {String what = ''}) {
       reason: '$what: y of $actual vs expected $expected');
 }
 
-Future<void> _shot(WidgetTester tester, String name) async {
+const kBlue = Color(0xFF1565C0); // base of _blue1920
+const kOrange = Color(0xFFEF6C00); // base of _orange1920
+const kTeal = Color(0xFF00838F); // base of _blue2560
+
+/// Saves the harness as a PNG, then checks that each probe point (logical px) shows the
+/// expected frame base colour. Probes sit at remote offsets clear of grid lines, borders,
+/// corner squares and the centre marker.
+Future<void> _shot(WidgetTester tester, String name,
+    {Map<Offset, Color> probes = const {}}) async {
   await tester.pump();
   final boundary =
       tester.renderObject<RenderRepaintBoundary>(find.byKey(_boundaryKey));
   int written = 0;
+  final got = <Offset, Color>{};
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: kDpr);
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final raw = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final w = image.width;
     image.dispose();
     final file = File('build/split_screenshots/$name.png');
     file.parent.createSync(recursive: true);
     file.writeAsBytesSync(data!.buffer.asUint8List());
     written = file.lengthSync();
+    for (final p in probes.keys) {
+      final i = ((p.dy * kDpr).round() * w + (p.dx * kDpr).round()) * 4;
+      got[p] = Color.fromARGB(raw!.getUint8(i + 3), raw.getUint8(i),
+          raw.getUint8(i + 1), raw.getUint8(i + 2));
+    }
   });
   expect(written, greaterThan(0));
+  probes.forEach((p, want) {
+    final c = got[p]!;
+    final ok = (c.red - want.red).abs() <= 24 &&
+        (c.green - want.green).abs() <= 24 &&
+        (c.blue - want.blue).abs() <= 24;
+    expect(ok, isTrue,
+        reason: '$name: pixel at $p is $c, expected about $want');
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -655,7 +679,12 @@ void main() {
     _expectNear(gFFI.cursorModel.offset, const Offset(-960, 540),
         what: 'cursor placed');
     gFFI.ffiModel.toggleTouchMode();
-    // +700 screen px -> +1680 remote px; would land at x=720 in the hidden right display.
+    // A pan inside the display moves the cursor: +100*800/1920 screen px -> +100 remote px.
+    await gFFI.cursorModel
+        .updatePan(const Offset(100 * 800 / 1920, 0), lCentre, false);
+    _expectNear(gFFI.cursorModel.offset, const Offset(-860, 540),
+        what: 'pan inside the left display at r=1');
+    // +700 screen px -> +1680 remote px: -860 + 1680 = 820, in the hidden right display.
     await gFFI.cursorModel.updatePan(const Offset(700, 0), lCentre, false);
     final c = gFFI.cursorModel.offset;
     expect(c.dx, lessThanOrEqualTo(0),
@@ -916,7 +945,11 @@ void main() {
 
   testWidgets('screenshot 01_split_50', (tester) async {
     await _prepare(tester);
-    await _shot(tester, '01_split_50');
+    // Remote offset (400,240): left (blue) _lAt = (80.42, 239.69); right (orange) _rAt = (494.42, 239.69)
+    await _shot(tester, '01_split_50', probes: {
+      _lAt(400, 240): kBlue,
+      _rAt(400, 240): kOrange,
+    });
     await _finish(tester);
   });
 
@@ -925,7 +958,14 @@ void main() {
     gFFI.splitModel.setRatio(0.7);
     gFFI.splitModel.fitAll();
     await tester.pump();
-    await _shot(tester, '02_divider_70');
+    // r=0.7: left pane pw=546, s=546/1920=0.284375, h=307.125, top=146.4375
+    //   (400,240) -> (113.75, 146.4375+68.25) = (113.75, 214.6875)
+    // right pane left=574, pw=226, s=226/1920=0.117708, h=127.125, top=236.4375
+    //   (400,240) -> (574+47.0833, 236.4375+28.25) = (621.0833, 264.6875)
+    await _shot(tester, '02_divider_70', probes: {
+      const Offset(113.75, 214.6875): kBlue,
+      const Offset(621.0833, 264.6875): kOrange,
+    });
     await _finish(tester);
   });
 
@@ -935,7 +975,12 @@ void main() {
     split.touchDown(1, lCentre);
     gFFI.canvasModel.updateScale(2.0, lCentre);
     split.touchUp(1);
-    await _shot(tester, '03_left_zoomed');
+    // Left at 2*kS about (193,300) = remote offset (960,540): offset (880,400) ->
+    //   (193 - 80*2kS, 300 - 140*2kS) = (160.83, 243.71). Right unchanged: _rAt(400,240).
+    await _shot(tester, '03_left_zoomed', probes: {
+      const Offset(193 - 80 * 2 * kS, 300 - 140 * 2 * kS): kBlue,
+      _rAt(400, 240): kOrange,
+    });
     await _finish(tester);
   });
 
@@ -944,7 +989,10 @@ void main() {
     // 0.5 + 398/800 = 0.9975 (>= 0.92) -> 1: only the left display shows.
     await tester.dragFrom(gapPt, const Offset(398, 0));
     await tester.pump(const Duration(milliseconds: 500));
-    await _shot(tester, '04_collapsed_left_only');
+    // r=1: left full view, s=800/1920, top=75: (400,240) -> (166.67, 175)
+    await _shot(tester, '04_collapsed_left_only', probes: {
+      const Offset(400 * 800 / 1920, 75 + 240 * 800 / 1920): kBlue,
+    });
     await _finish(tester);
   });
 
@@ -952,14 +1000,24 @@ void main() {
     await _prepare(tester);
     gFFI.splitModel.setEnabled(false);
     await tester.pump();
-    await _shot(tester, '05_one_canvas');
+    // Union s=800/3840, origin (0,187.5): left display offset (400,240) -> (83.33, 237.5);
+    // right display (union x 1920+400) -> (483.33, 237.5)
+    await _shot(tester, '05_one_canvas', probes: {
+      const Offset(400 * 800 / 3840, 187.5 + 240 * 800 / 3840): kBlue,
+      const Offset(2320 * 800 / 3840, 187.5 + 240 * 800 / 3840): kOrange,
+    });
     gFFI.splitModel.setEnabled(true);
     await _finish(tester);
   });
 
   testWidgets('screenshot 06_mixed_resolutions', (tester) async {
     await _prepare(tester, displays: _configMixed(), frames: _framesMixed());
-    await _shot(tester, '06_mixed_resolutions');
+    // Left 2560x1440 (teal) s0=386/2560, origin (0,191.4375): (400,240) -> (60.31, 227.63)
+    // Right 1920x1080 (orange) kS, origin (414,191.4375): _rAt(400,240)
+    await _shot(tester, '06_mixed_resolutions', probes: {
+      const Offset(400 * 386 / 2560, kTop + 240 * 386 / 2560): kTeal,
+      _rAt(400, 240): kOrange,
+    });
     await _finish(tester);
   });
 }
