@@ -668,7 +668,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       () => _showGestureHelp = !_showGestureHelp),
                                 ),
                             ]) +
-                  (isWeb
+                  (isWeb || isIOS
                       ? []
                       : <Widget>[
                           futureBuilder(
@@ -1405,7 +1405,8 @@ void showOptions(
       await toolbarViewStyle(context, id, gFFI);
   List<TRadioMenu<String>> imageQualityRadios =
       await toolbarImageQuality(context, id, gFFI);
-  List<TRadioMenu<String>> codecRadios = await toolbarCodec(context, id, gFFI);
+  List<TRadioMenu<String>> codecRadios =
+      isIOS ? [] : await toolbarCodec(context, id, gFFI);
   List<TToggleMenu> cursorToggles = await toolbarCursor(context, id, gFFI);
   List<TToggleMenu> displayToggles =
       await toolbarDisplayToggle(context, id, gFFI);
