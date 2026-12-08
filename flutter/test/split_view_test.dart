@@ -3,9 +3,11 @@
 // Written from the feature spec only. Every expected number is derived by hand from the spec
 // (arithmetic in the comments); nothing here calls the layout code to compute expectations.
 //
-// Canvas size in these tests: W x H = 1180 x 820 (iPad Air landscape, logical px).
-// Safe-area padding and the soft keyboard are 0 here, so the code paths that subtract them are
-// not exercised.
+// Canvas size in these tests: W x H = 800 x 600. CanvasModel.getSize() reads the engine window
+// (ui.window), which flutter test fixes at 800x600 logical; tester.view cannot change it, so the
+// view is sized to match. The intended iPad Air size (1180x820) cannot be used without a lib
+// change. Safe-area padding and the soft keyboard are 0 here, so the code paths that subtract
+// them are not exercised.
 
 import 'dart:convert';
 import 'dart:io';
@@ -26,8 +28,8 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
-const double kW = 1180;
-const double kH = 820;
+const double kW = 800;
+const double kH = 600;
 const double kDpr = 2;
 
 const kOptSplit = 'ipad-split-view';
@@ -326,7 +328,7 @@ Future<void> _prepare(WidgetTester tester,
   for (final p in [1, 2, 7, 8]) {
     split.touchUp(p);
   }
-  _up(const Offset(288, 410));
+  _up(lCentre);
   _binding.mouseMsgs.clear();
 }
 
@@ -394,21 +396,27 @@ Future<void> _shot(WidgetTester tester, String name) async {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hand-computed geometry, config A (two 1920x1080, left one at x=-1920), W=1180, H=820, r=0.5:
-//   split x = 1180*0.5 = 590; gap = [576, 604].
-//   left pane  = [0, 576]   x [0, 820]  -> pw=576, ph=820
-//   right pane = [604, 1180] x [0, 820] -> pw=576, ph=820
-//   s = min(576/1920, 820/1080) = min(0.3, 0.7593) = 0.3
-//   display on screen = 1920*0.3 x 1080*0.3 = 576 x 324
-//   top = (820-324)/2 = 248; left pane display at (0,248), right pane display at (604,248)
-//   left  mapping: remote = (-1920,0) + (P - (0,248))/0.3
-//   right mapping: remote = (0,0)     + (P - (604,248))/0.3
+// Hand-computed geometry, config A (two 1920x1080, left one at x=-1920), W=800, H=600, r=0.5:
+//   split x = 800*0.5 = 400; gap = [386, 414].
+//   left pane  = [0, 386]   x [0, 600] -> pw=386, ph=600
+//   right pane = [414, 800] x [0, 600] -> pw=386, ph=600
+//   s = min(386/1920, 600/1080) = min(0.2010417, 0.5555556) = 386/1920
+//   display on screen = 386 x 1080*386/1920 = 386 x 217.125
+//   top = (600-217.125)/2 = 191.4375; left display at (0,191.4375), right display at (414,191.4375)
+//   left  mapping: remote = (-1920,0) + (P - (0,191.4375))/s
+//   right mapping: remote = (0,0)     + (P - (414,191.4375))/s
+// So a remote offset (dx,dy) inside a display sits at screen origin + (dx*s, dy*s).
 // ---------------------------------------------------------------------------------------------
-const lCentre = Offset(288, 410); // (0+288, 248+162) -> (-1920+960, 540) = (-960, 540)
-const rCentre = Offset(892, 410); // (604+288, 410)  -> (960, 540)
-const gapPt = Offset(590, 410); // inside [576,604]
-const lMargin = Offset(288, 100); // y=100 < 248: letterbox above the left display
-const rMargin = Offset(892, 700); // y=700 > 248+324=572: letterbox below the right display
+const kS = 386 / 1920; // fit scale of each pane at r = 0.5
+const kTop = 191.4375; // (600 - 1080*kS) / 2
+Offset _lAt(double dx, double dy) => Offset(dx * kS, kTop + dy * kS);
+Offset _rAt(double dx, double dy) => Offset(414 + dx * kS, kTop + dy * kS);
+
+const lCentre = Offset(193, 300); // _lAt(960,540) = (193, 191.4375+108.5625) -> (-960, 540)
+const rCentre = Offset(607, 300); // _rAt(960,540) = (414+193, 300)        -> (960, 540)
+const gapPt = Offset(400, 300); // inside [386,414]
+const lMargin = Offset(193, 100); // y=100 < 191.4375: letterbox above the left display
+const rMargin = Offset(607, 500); // y=500 > 191.4375+217.125=408.5625: below the right display
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -441,7 +449,10 @@ void main() {
     final size = gFFI.canvasModel.getSize();
     debugPrint('canvas size $size, window '
         '${ui.window.physicalSize / ui.window.devicePixelRatio}');
+    // CanvasModel.getSize() reads the engine window (800x600 under flutter test), not
+    // tester.view, so the view is sized to match it.
     expect(size, const Size(kW, kH));
+    expect(size, tester.view.physicalSize / tester.view.devicePixelRatio);
     expect(CanvasModel.leftToEdge, 0);
     expect(CanvasModel.topToEdge, 0);
     final split = gFFI.splitModel;
@@ -458,33 +469,31 @@ void main() {
   testWidgets('fit and touch mapping, left display at x=-1920', (tester) async {
     await _prepare(tester);
     final split = gFFI.splitModel;
-    // divider = the 28px gap [576,604] x [0,820]
+    // divider = the 28px gap [386,414] x [0,600]
     final d = split.dividerRect;
     expect(d, isNotNull);
-    expect(d!.left, closeTo(576, 1e-6));
-    expect(d.right, closeTo(604, 1e-6));
-    expect(d.top, closeTo(0, 1e-6));
-    expect(d.bottom, closeTo(820, 1e-6));
+    expect(d!.left, closeTo(386, 1e-6), reason: 'divider $d');
+    expect(d.right, closeTo(414, 1e-6), reason: 'divider $d');
+    expect(d.top, closeTo(0, 1e-6), reason: 'divider $d');
+    expect(d.bottom, closeTo(600, 1e-6), reason: 'divider $d');
     expect(split.isCollapsed, isFalse);
 
-    // Left pane shows the display at x=-1920.
+    // Left pane shows the display at x=-1920 (index 1).
     _expectNear(_touchMap(lCentre), const Offset(-960, 540),
         what: 'left centre');
-    // (3,251): (-1920 + 3/0.3, (251-248)/0.3) = (-1910, 10)
-    _expectNear(_touchMap(const Offset(3, 251)), const Offset(-1910, 10),
+    // _lAt(10,10) -> (-1920+10, 10)
+    _expectNear(_touchMap(_lAt(10, 10)), const Offset(-1910, 10),
         what: 'left near top-left');
-    // (573,569): (-1920 + 573/0.3, (569-248)/0.3) = (-1920+1910, 1070) = (-10, 1070)
-    _expectNear(_touchMap(const Offset(573, 569)), const Offset(-10, 1070),
+    // _lAt(1910,1070) -> (-1920+1910, 1070) = (-10, 1070)
+    _expectNear(_touchMap(_lAt(1910, 1070)), const Offset(-10, 1070),
         what: 'left near bottom-right');
 
-    // Right pane shows the display at x=0.
+    // Right pane shows the display at x=0 (index 0).
     _expectNear(_touchMap(rCentre), const Offset(960, 540),
         what: 'right centre');
-    // (607,251): ((607-604)/0.3, (251-248)/0.3) = (10, 10)
-    _expectNear(_touchMap(const Offset(607, 251)), const Offset(10, 10),
+    _expectNear(_touchMap(_rAt(10, 10)), const Offset(10, 10),
         what: 'right near top-left');
-    // (1177,569): ((1177-604)/0.3, 321/0.3) = (1910, 1070)
-    _expectNear(_touchMap(const Offset(1177, 569)), const Offset(1910, 1070),
+    _expectNear(_touchMap(_rAt(1910, 1070)), const Offset(1910, 1070),
         what: 'right near bottom-right');
 
     // Letterbox margins and the gap map to nothing.
@@ -503,17 +512,16 @@ void main() {
     await _prepare(tester);
     final g1 = await tester.startGesture(rCentre, pointer: 7);
     await tester.pump();
-    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(700, 300)),
-        // ((700-604)/0.3, (300-248)/0.3) = (320, 173.333)
-        const Offset(320, 173.3333),
+    _expectNear(gFFI.cursorModel.getRemotePosInRect(_rAt(320, 180)),
+        const Offset(320, 180),
         what: 'right pane via listener');
     await g1.up();
     await tester.pump();
     final g2 = await tester.startGesture(lCentre, pointer: 8);
     await tester.pump();
-    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(100, 300)),
-        // (-1920 + 100/0.3, 52/0.3) = (-1586.667, 173.333)
-        const Offset(-1586.6667, 173.3333),
+    // _lAt(320,180) -> (-1920+320, 180)
+    _expectNear(gFFI.cursorModel.getRemotePosInRect(_lAt(320, 180)),
+        const Offset(-1600, 180),
         what: 'left pane via listener');
     await g2.up();
     await tester.pump();
@@ -525,14 +533,13 @@ void main() {
     await _prepare(tester, displays: _configMixed(), frames: _framesMixed());
     // union = [0, 4480] x [0, 1440]
     expect(gFFI.ffiModel.rect, const Rect.fromLTRB(0, 0, 4480, 1440));
-    // Left pane (2560x1440 at (0,0)): s = min(576/2560, 820/1440) = min(0.225, 0.5694) = 0.225
-    //   on screen 576 x 324, top = (820-324)/2 = 248 -> origin (0,248)
-    // Right pane (1920x1080 at (2560,200)): s = min(576/1920, 820/1080) = 0.3
-    //   on screen 576 x 324, origin (604,248)
+    // Left pane (2560x1440 at (0,0)): s0 = min(386/2560, 600/1440) = min(0.150781, 0.416667)
+    //   = 0.15078125; on screen 386 x 217.125, top = 191.4375 -> origin (0, 191.4375)
+    // Right pane (1920x1080 at (2560,200)): s1 = 386/1920 = kS; origin (414, 191.4375)
+    const s0 = 386 / 2560;
     final split = gFFI.splitModel;
-    // Make the left pane active first.
     split.touchDown(1, lCentre);
-    // (288,410) -> (288/0.225, 162/0.225) = (1280, 720)
+    // (193,300) -> (193/s0, 108.5625/s0) = (1280, 720)
     _expectNear(gFFI.cursorModel.getRemotePosInRect(lCentre),
         const Offset(1280, 720),
         what: 'left centre');
@@ -540,23 +547,23 @@ void main() {
 
     // Select the (inactive) right pane and map through it.
     split.selectPaneAt(rCentre);
-    // (892,410) -> (2560 + 288/0.3, 200 + 162/0.3) = (3520, 740)
+    // (607,300) -> (2560 + 193/kS, 200 + 108.5625/kS) = (2560+960, 200+540) = (3520, 740)
     _expectNear(gFFI.cursorModel.getRemotePosInRect(rCentre),
         const Offset(3520, 740),
         what: 'right centre after selectPaneAt');
-    // (700,300) -> (2560 + 96/0.3, 200 + 52/0.3) = (2880, 373.333)
-    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(700, 300)),
-        const Offset(2880, 373.3333),
+    // _rAt(320,180) -> (2560+320, 200+180) = (2880, 380)
+    _expectNear(gFFI.cursorModel.getRemotePosInRect(_rAt(320, 180)),
+        const Offset(2880, 380),
         what: 'right point after selectPaneAt');
 
     // Same through a finger down.
     _expectNear(_touchMap(lCentre), const Offset(1280, 720),
         what: 'left centre again');
-    // (100,300) -> (100/0.225, 52/0.225) = (444.444, 231.111)
-    _expectNear(_touchMap(const Offset(100, 300)),
-        const Offset(444.4444, 231.1111),
+    // (400*s0, 191.4375 + 240*s0) -> (400, 240)
+    _expectNear(_touchMap(const Offset(400 * s0, kTop + 240 * s0)),
+        const Offset(400, 240),
         what: 'left point');
-    _expectNear(_touchMap(const Offset(700, 300)), const Offset(2880, 373.3333),
+    _expectNear(_touchMap(_rAt(320, 180)), const Offset(2880, 380),
         what: 'right point via touchDown');
     await _finish(tester);
   });
@@ -566,11 +573,9 @@ void main() {
     await _prepare(tester);
     _expectPoint(_hover(lCentre), const Offset(-960, 540), what: 'hover left');
     _expectPoint(_hover(rCentre), const Offset(960, 540), what: 'hover right');
-    // (100,300) -> (-1920 + 333.33, 173.33)
-    _expectPoint(_hover(const Offset(100, 300)), const Offset(-1586.67, 173.33),
+    _expectPoint(_hover(_lAt(320, 180)), const Offset(-1600, 180),
         what: 'hover left point');
-    // (700,300) -> (320, 173.33)
-    _expectPoint(_hover(const Offset(700, 300)), const Offset(320, 173.33),
+    _expectPoint(_hover(_rAt(320, 180)), const Offset(320, 180),
         what: 'hover right point');
     expect(_hover(gapPt), isNull, reason: 'hover on divider');
     expect(_hover(lMargin), isNull, reason: 'hover in left margin');
@@ -578,7 +583,7 @@ void main() {
 
     // Press on content in the left pane, drag over the gap, release over the gap.
     _expectPoint(_down(lCentre), const Offset(-960, 540), what: 'down left');
-    expect(_drag(const Offset(450, 410)), isNotNull, reason: 'drag in left');
+    expect(_drag(const Offset(300, 300)), isNotNull, reason: 'drag in left');
     expect(_drag(gapPt), isNotNull, reason: 'drag over gap keeps the pane');
     expect(_up(gapPt), isNotNull, reason: 'up over gap keeps the pane');
 
@@ -611,16 +616,17 @@ void main() {
     gFFI.ffiModel.toggleTouchMode();
     expect(gFFI.ffiModel.touchMode, isFalse);
 
-    // Left pane scale 0.3: +30 screen px -> +100 remote px.
-    await gFFI.cursorModel.updatePan(const Offset(30, 0), lCentre, false);
+    // Left pane scale kS: +100*kS screen px -> +100 remote px.
+    await gFFI.cursorModel.updatePan(const Offset(100 * kS, 0), lCentre, false);
     _expectNear(gFFI.cursorModel.offset, const Offset(-860, 540),
-        what: 'pan x +30');
-    await gFFI.cursorModel.updatePan(const Offset(0, 30), lCentre, false);
+        what: 'pan x +100 remote');
+    await gFFI.cursorModel.updatePan(const Offset(0, 100 * kS), lCentre, false);
     _expectNear(gFFI.cursorModel.offset, const Offset(-860, 640),
-        what: 'pan y +30');
-    // +300 screen px -> +1000 remote px: -860 + 1000 = 140, past the left display's right edge
-    // (x=0). Spec only requires x >= right display's left (0).
-    await gFFI.cursorModel.updatePan(const Offset(300, 0), lCentre, false);
+        what: 'pan y +100 remote');
+    // +1000*kS screen px -> +1000 remote px: -860 + 1000 = 140, past the left display's right
+    // edge (x=0). The spec only requires x >= the right display's left (0).
+    await gFFI.cursorModel
+        .updatePan(const Offset(1000 * kS, 0), lCentre, false);
     final c = gFFI.cursorModel.offset;
     debugPrint('cursor after crossing: $c (140 if carried linearly)');
     expect(c.dx, greaterThanOrEqualTo(0),
@@ -635,22 +641,22 @@ void main() {
       (tester) async {
     await _prepare(tester);
     final split = gFFI.splitModel;
-    // r = 1: right pane hidden, left pane = full view [0,1180] x [0,820].
+    // r = 1: right pane hidden, left pane = full view [0,800] x [0,600].
     split.setRatio(1.0);
     split.fitAll();
     await tester.pump();
     expect(split.ratio, 1.0);
-    // s = min(1180/1920, 820/1080) = min(0.614583, 0.759259) = 0.614583
-    // on screen 1180 x 663.75, top = (820-663.75)/2 = 78.125
-    // (590,410) -> (-1920 + 590/0.614583, (410-78.125)/0.614583) = (-1920+960, 540)
-    split.touchDown(1, lCentre);
-    await gFFI.cursorModel.move(590, 410);
+    // s = min(800/1920, 600/1080) = min(0.416667, 0.555556) = 0.416667
+    // on screen 800 x 450, top = (600-450)/2 = 75
+    // (400,300) -> (-1920 + 400/0.416667, (300-75)/0.416667) = (-1920+960, 540) = (-960, 540)
+    split.touchDown(1, const Offset(400, 300));
+    await gFFI.cursorModel.move(400, 300);
     split.touchUp(1);
     _expectNear(gFFI.cursorModel.offset, const Offset(-960, 540),
         what: 'cursor placed');
     gFFI.ffiModel.toggleTouchMode();
-    // +1000 screen px -> +1627 remote px; would land at x=667 in the hidden right display.
-    await gFFI.cursorModel.updatePan(const Offset(1000, 0), lCentre, false);
+    // +700 screen px -> +1680 remote px; would land at x=720 in the hidden right display.
+    await gFFI.cursorModel.updatePan(const Offset(700, 0), lCentre, false);
     final c = gFFI.cursorModel.offset;
     expect(c.dx, lessThanOrEqualTo(0),
         reason: 'cursor must stay in the left display, got $c');
@@ -663,37 +669,49 @@ void main() {
       (tester) async {
     await _prepare(tester);
     final split = gFFI.splitModel;
-    // Drag the divider by +236 px: 0.5 + 236/1180 = 0.7.
-    await tester.dragFrom(gapPt, const Offset(236, 0));
+    // Drag the divider: first 40 px clear any touch slop, then +120 px must add exactly
+    // 120/800 = 0.15 to the ratio. Total finger travel 160 px: 0.5 + 160/800 = 0.7.
+    final g = await tester.startGesture(gapPt, pointer: 11);
+    await tester.pump();
+    await g.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final r1 = split.ratio;
+    await g.moveBy(const Offset(120, 0));
+    await tester.pump();
+    final r2 = split.ratio;
+    await g.up();
     await tester.pump(const Duration(milliseconds: 500));
+    expect(r2 - r1, closeTo(120 / 800, 1e-6),
+        reason: 'ratio change for a 120 px drag ($r1 -> $r2)');
     final r = split.ratio;
-    // A gesture recogniser may eat ~18-20 px of slop: 20/1180 = 0.017.
-    expect(r, closeTo(0.7, 0.02), reason: 'ratio after drag');
+    expect(r, closeTo(r2, 1e-9), reason: 'ratio after release');
+    // About 0.7: slop may eat up to ~36 px (0.045).
+    expect(r, closeTo(0.7, 0.05), reason: 'ratio after drag');
     final stored = double.tryParse(_binding.localOptions[kOptRatio] ?? '');
     expect(stored, isNotNull,
         reason: 'ratio persisted, options ${_binding.localOptions}');
     expect(stored!, closeTo(r, 1e-3));
 
     // Right pane refitted for the actual ratio r (spec formulas):
-    //   right.left = 1180 r + 14, pw = 1180 - right.left, s = min(pw/1920, 820/1080)
-    //   for r = 0.7: right.left = 840, pw = 340, s = 0.177083, h = 191.25, top = 314.375
+    //   right.left = 800 r + 14, pw = 800 - right.left, s = min(pw/1920, 600/1080)
+    //   for r = 0.7: right.left = 574, pw = 226, s = 0.117708, h = 127.125, top = 236.4375
     final rl = kW * r + 14;
     final pw = kW - rl;
     final s = (pw / 1920) < (kH / 1080) ? pw / 1920 : kH / 1080;
     final top = (kH - 1080 * s) / 2;
-    _expectNear(_touchMap(Offset(rl + pw / 2, 410)), const Offset(960, 540),
+    _expectNear(_touchMap(Offset(rl + pw / 2, kH / 2)), const Offset(960, 540),
         what: 'right centre after drag');
     // 10% in from the display's top-left -> (192, 108)
     _expectNear(_touchMap(Offset(rl + 0.1 * pw, top + 0.1 * 1080 * s)),
         const Offset(192, 108),
         tol: 0.05, what: 'right 10% point after drag');
-    // Left pane: pw = 1180 r - 14 (=812 at 0.7), s = 812/1920 = 0.422917 -> centre (406,410)
-    _expectNear(_touchMap(Offset((kW * r - 14) / 2, 410)),
+    // Left pane: pw = 800 r - 14 (=546 at 0.7), s = 546/1920 -> centre ((800 r - 14)/2, 300)
+    _expectNear(_touchMap(Offset((kW * r - 14) / 2, kH / 2)),
         const Offset(-960, 540),
         what: 'left centre after drag');
 
     // Double-tap the divider -> 0.5.
-    final at = Offset(kW * r, 410);
+    final at = Offset(kW * r, kH / 2);
     await tester.tapAt(at);
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tapAt(at);
@@ -701,35 +719,39 @@ void main() {
     expect(split.ratio, closeTo(0.5, 1e-9), reason: 'double-tap resets');
     _expectNear(_touchMap(rCentre), const Offset(960, 540),
         what: 'right centre after reset');
-    _expectNear(_touchMap(const Offset(607, 251)), const Offset(10, 10),
+    _expectNear(_touchMap(_rAt(10, 10)), const Offset(10, 10),
         what: 'right corner after reset');
     final stored2 = double.tryParse(_binding.localOptions[kOptRatio] ?? '');
     expect(stored2, isNotNull);
     expect(stored2!, closeTo(0.5, 1e-3), reason: 'reset ratio persisted');
 
-    // Drag to the left edge: 0.5 - 588/1180 = 0.0017 (<= 0.08) -> 0.
-    await tester.dragFrom(gapPt, const Offset(-588, 0));
+    // Drag to the left edge: 0.5 - 398/800 = 0.0025 (<= 0.08) -> 0.
+    await tester.dragFrom(gapPt, const Offset(-398, 0));
     await tester.pump(const Duration(milliseconds: 500));
     expect(split.ratio, 0.0);
     expect(split.isCollapsed, isTrue);
-    // Handle: 28 x 80 at the left edge, vertically centred: top = (820-80)/2 = 370.
+    // Handle: 28 x 80 at the left edge, vertically centred: top = (600-80)/2 = 260.
     final h = split.dividerRect;
     expect(h, isNotNull);
     expect(h!.left, closeTo(0, 1e-6), reason: 'handle $h');
-    expect(h.top, closeTo(370, 1e-6), reason: 'handle $h');
+    expect(h.top, closeTo(260, 1e-6), reason: 'handle $h');
     expect(h.width, closeTo(28, 1e-6), reason: 'handle $h');
     expect(h.height, closeTo(80, 1e-6), reason: 'handle $h');
-    // Right pane is the full view: s = 0.614583, display 1180 x 663.75 at (0, 78.125).
-    // (590,410) -> (590/0.614583, 331.875/0.614583) = (960, 540)
-    _expectNear(_touchMap(const Offset(590, 410)), const Offset(960, 540),
+    // Right pane is the full view: s = 800/1920 = 0.416667, display 800 x 450 at (0, 75).
+    // (400,300) -> (400/0.416667, 225/0.416667) = (960, 540)
+    _expectNear(_touchMap(const Offset(400, 300)), const Offset(960, 540),
         what: 'right centre when collapsed');
-    // (118, 144.5) -> (118/0.614583, 66.375/0.614583) = (192, 108)
-    _expectNear(_touchMap(const Offset(118, 144.5)), const Offset(192, 108),
+    // (80, 120) -> (80/0.416667, 45/0.416667) = (192, 108)
+    _expectNear(_touchMap(const Offset(80, 120)), const Offset(192, 108),
         tol: 0.05, what: 'right 10% point when collapsed');
     // Trackpad on the collapsed handle -> null.
-    expect(_hover(const Offset(14, 410)), isNull, reason: 'hover on handle');
+    expect(_hover(const Offset(14, 300)), isNull, reason: 'hover on handle');
     await _finish(tester);
   });
+
+  // Zoomed point: focal lCentre -> (-960,540); offset (100, 50) remote at scale 2*kS.
+  const zoomPt = Offset(193 + 100 * 2 * kS, 300 + 50 * 2 * kS);
+  // At fit (scale kS) the same screen point is 200 x 100 remote away: (-760, 640).
 
   testWidgets('pinch zoom changes only the active pane', (tester) async {
     await _prepare(tester);
@@ -740,18 +762,18 @@ void main() {
     split.touchUp(2);
     split.touchUp(1);
     await tester.pump();
-    // Left scale 0.3*2 = 0.6, focal (288,410) stays at (-960,540).
+    // Left scale 2*kS, focal (193,300) stays at (-960,540).
     _expectNear(_touchMap(lCentre), const Offset(-960, 540),
         what: 'left focal after zoom');
-    // (348,440) -> (-960 + 60/0.6, 540 + 30/0.6) = (-860, 590); before zoom it was (-760, 640).
-    _expectNear(_touchMap(const Offset(348, 440)), const Offset(-860, 590),
+    // zoomPt -> (-960 + 100, 540 + 50) = (-860, 590); before zoom it was (-760, 640).
+    _expectNear(_touchMap(zoomPt), const Offset(-860, 590),
         what: 'left point after zoom');
     // Right pane unchanged.
     _expectNear(_touchMap(rCentre), const Offset(960, 540),
         what: 'right centre after left zoom');
-    _expectNear(_touchMap(const Offset(700, 300)), const Offset(320, 173.3333),
+    _expectNear(_touchMap(_rAt(320, 180)), const Offset(320, 180),
         what: 'right point after left zoom');
-    _expectNear(_touchMap(const Offset(607, 251)), const Offset(10, 10),
+    _expectNear(_touchMap(_rAt(10, 10)), const Offset(10, 10),
         what: 'right corner after left zoom');
     await _finish(tester);
   });
@@ -765,11 +787,13 @@ void main() {
     split.touchUp(2);
     split.touchUp(1);
     await tester.pump();
-    // min = 0.3/1.5 = 0.2; focal (288,410) stays at (-960,540).
-    // (308,420) -> (-960 + 20/0.2, 540 + 10/0.2) = (-860, 590)
+    // min = kS/1.5; focal (193,300) stays at (-960,540).
+    // (193 + 100*kS/1.5, 300 + 50*kS/1.5) -> (-960 + 100, 540 + 50) = (-860, 590)
     _expectNear(_touchMap(lCentre), const Offset(-960, 540),
         what: 'left focal after zoom-out');
-    _expectNear(_touchMap(const Offset(308, 420)), const Offset(-860, 590),
+    _expectNear(
+        _touchMap(const Offset(193 + 100 * kS / 1.5, 300 + 50 * kS / 1.5)),
+        const Offset(-860, 590),
         what: 'left point at min scale');
     _expectNear(_touchMap(rCentre), const Offset(960, 540),
         what: 'right centre unchanged');
@@ -792,12 +816,14 @@ void main() {
     split.touchUp(1);
     gFFI.ffiModel.toggleTouchMode();
     await tester.pump();
-    // Right zoomed x2 (s 0.6) about (892,410) -> (960,540):
-    // (952,440) -> (960 + 60/0.6, 540 + 30/0.6) = (1060, 590)
-    _expectNear(_touchMap(const Offset(952, 440)), const Offset(1060, 590),
+    // Right zoomed x2 about (607,300) -> (960,540):
+    // (607 + 100*2kS, 300 + 50*2kS) -> (1060, 590)
+    _expectNear(
+        _touchMap(const Offset(607 + 100 * 2 * kS, 300 + 50 * 2 * kS)),
+        const Offset(1060, 590),
         what: 'right point after pinch');
-    // Left unchanged: (348,440) -> (-960 + 60/0.3, 540 + 30/0.3) = (-760, 640)
-    _expectNear(_touchMap(const Offset(348, 440)), const Offset(-760, 640),
+    // Left unchanged: zoomPt at fit -> (-760, 640)
+    _expectNear(_touchMap(zoomPt), const Offset(-760, 640),
         what: 'left point unchanged');
     await _finish(tester);
   });
@@ -810,27 +836,27 @@ void main() {
     split.touchDown(1, lCentre);
     gFFI.canvasModel.updateScale(2.0, lCentre);
     split.touchUp(1);
-    _expectNear(_touchMap(const Offset(348, 440)), const Offset(-860, 590),
+    _expectNear(_touchMap(zoomPt), const Offset(-860, 590),
         what: 'left zoomed');
 
     split.setEnabled(false);
     await tester.pump();
     await tester.pump();
     expect(split.isActive, isFalse);
-    // union 3840 x 1080: s = min(1180/3840, 820/1080) = min(0.307292, 0.759259) = 0.307292
-    // on screen 1180 x 331.875, origin ((1180-1180)/2, (820-331.875)/2) = (0, 244.0625)
-    // (295,410)  -> (-1920 + 295/0.307292, 165.9375/0.307292) = (-1920+960, 540) = (-960, 540)
-    // (885,410)  -> (-1920 + 2880, 540) = (960, 540)
-    // (30.729167, 274.791667) -> (-1920 + 100, 100) = (-1820, 100)
-    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(295, 410)),
+    // union 3840 x 1080: s = min(800/3840, 600/1080) = min(0.208333, 0.555556) = 0.208333
+    // on screen 800 x 225, origin ((800-800)/2, (600-225)/2) = (0, 187.5)
+    // (200,300) -> (-1920 + 200/0.208333, 112.5/0.208333) = (-1920+960, 540) = (-960, 540)
+    // (600,300) -> (-1920 + 2880, 540) = (960, 540)
+    // (20.833333, 208.333333) -> (-1920 + 100, 100) = (-1820, 100)
+    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(200, 300)),
         const Offset(-960, 540),
         what: 'one canvas left centre');
-    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(885, 410)),
+    _expectNear(gFFI.cursorModel.getRemotePosInRect(const Offset(600, 300)),
         const Offset(960, 540),
         what: 'one canvas right centre');
     _expectNear(
-        gFFI.cursorModel
-            .getRemotePosInRect(const Offset(30.729167, 274.791667)),
+        gFFI.cursorModel.getRemotePosInRect(
+            const Offset(100 * 800 / 3840, 187.5 + 100 * 800 / 3840)),
         const Offset(-1820, 100),
         tol: 0.05,
         what: 'one canvas near top-left');
@@ -839,10 +865,10 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(split.isActive, isTrue);
-    // Refitted: (348,440) -> (-960 + 60/0.3, 540 + 30/0.3) = (-760, 640)
+    // Refitted: zoomPt -> (-760, 640)
     _expectNear(_touchMap(lCentre), const Offset(-960, 540),
         what: 'split again left centre');
-    _expectNear(_touchMap(const Offset(348, 440)), const Offset(-760, 640),
+    _expectNear(_touchMap(zoomPt), const Offset(-760, 640),
         what: 'split again left point (refit)');
     _expectNear(_touchMap(rCentre), const Offset(960, 540),
         what: 'split again right centre');
@@ -855,7 +881,7 @@ void main() {
     split.touchDown(1, lCentre);
     gFFI.canvasModel.updateScale(2.0, lCentre);
     split.touchUp(1);
-    _expectNear(_touchMap(const Offset(348, 440)), const Offset(-860, 590),
+    _expectNear(_touchMap(zoomPt), const Offset(-860, 590),
         what: 'left zoomed');
 
     // Leave all-displays.
@@ -874,14 +900,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(split.isActive, isTrue);
-    // Refitted: (348,440) -> (-760, 640) as at fit.
+    // Refitted: zoomPt -> (-760, 640) as at fit.
     _expectNear(_touchMap(lCentre), const Offset(-960, 540),
         what: 'left centre after return');
-    _expectNear(_touchMap(const Offset(348, 440)), const Offset(-760, 640),
+    _expectNear(_touchMap(zoomPt), const Offset(-760, 640),
         what: 'left point after return (refit)');
     _expectNear(_touchMap(rCentre), const Offset(960, 540),
         what: 'right centre after return');
-    _expectNear(_touchMap(const Offset(607, 251)), const Offset(10, 10),
+    _expectNear(_touchMap(_rAt(10, 10)), const Offset(10, 10),
         what: 'right corner after return');
     await _finish(tester);
   });
@@ -896,8 +922,9 @@ void main() {
 
   testWidgets('screenshot 02_divider_70', (tester) async {
     await _prepare(tester);
-    await tester.dragFrom(gapPt, const Offset(236, 0));
-    await tester.pump(const Duration(milliseconds: 500));
+    gFFI.splitModel.setRatio(0.7);
+    gFFI.splitModel.fitAll();
+    await tester.pump();
     await _shot(tester, '02_divider_70');
     await _finish(tester);
   });
@@ -914,8 +941,8 @@ void main() {
 
   testWidgets('screenshot 04_collapsed_left_only', (tester) async {
     await _prepare(tester);
-    // 0.5 + 588/1180 = 0.998 (>= 0.92) -> 1: only the left display shows.
-    await tester.dragFrom(gapPt, const Offset(588, 0));
+    // 0.5 + 398/800 = 0.9975 (>= 0.92) -> 1: only the left display shows.
+    await tester.dragFrom(gapPt, const Offset(398, 0));
     await tester.pump(const Duration(milliseconds: 500));
     await _shot(tester, '04_collapsed_left_only');
     await _finish(tester);
