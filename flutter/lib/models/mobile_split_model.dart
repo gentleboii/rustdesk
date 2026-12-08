@@ -407,6 +407,24 @@ class MobileSplitModel with ChangeNotifier {
     if (nv != v) _applyCanvas(g, _active, nv);
   }
 
+  /// Soft keyboard hidden: an axis on which the active display fits its pane again is
+  /// centered, undoing the pan [focusCursor] made to keep the cursor above the keyboard.
+  void settleAfterKeyboard() {
+    final g = _geo();
+    if (g == null) return;
+    final v = _viewOf(g, _active);
+    if (v == null) return;
+    final p = g.panes[_active];
+    final d = g.displays[g.order[_active]];
+    final w = d.width * v.scale;
+    final h = d.height * v.scale;
+    final dx = w <= p.width + 0.5 ? (p.width - w) / 2 : v.dx;
+    final dy = h <= p.height + 0.5 ? (p.height - h) / 2 : v.dy;
+    if (dx != v.dx || dy != v.dy) {
+      _applyCanvas(g, _active, PaneView(v.scale, dx, dy));
+    }
+  }
+
   /// [keepVisible], but an axis on which the whole display is already inside the pane is left
   /// alone, so a fitted display never slides.
   PaneView _keepVisible(_Geo g, int pane, Offset remote, PaneView v) {

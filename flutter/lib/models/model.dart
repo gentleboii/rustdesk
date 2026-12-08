@@ -2920,6 +2920,11 @@ class CanvasModel with ChangeNotifier {
     if (parent.target?.splitModel.isActive ?? false) {
       _offsetBeforeMobileSoftKeyboard = null;
       _scaleBeforeMobileSoftKeyboard = null;
+      _timerMobileRestoreCanvasOffset =
+          Timer(Duration(milliseconds: 100), () {
+        updateSize();
+        parent.target?.splitModel.settleAfterKeyboard();
+      });
       return;
     }
     final targetOffset = _offsetBeforeMobileSoftKeyboard;
