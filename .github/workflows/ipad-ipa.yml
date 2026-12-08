@@ -60,7 +60,7 @@ jobs:
   build-ios:
     # A failing analyze or test must not publish an IPA.
     needs: [generate-bridge, dart-analyze]
-    runs-on: macos-latest
+    runs-on: macos-15-intel # arm64 macOS runners were not being assigned
     steps:
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
