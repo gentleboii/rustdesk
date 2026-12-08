@@ -170,7 +170,7 @@ class _SplitDividerState extends State<SplitDivider> {
         }
         final collapsed = _split.isCollapsed;
         return Positioned.fromRect(
-          rect: rect,
+          rect: rect.shift(Offset(0, widget.ffi.canvasModel.getAdjustY())),
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeColumn,
             child: GestureDetector(

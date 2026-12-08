@@ -2249,7 +2249,7 @@ class InputModel {
   }) {
     final ffiModel = parent.target!.ffiModel;
     final split = parent.target!.splitModel;
-    if (isMobile && split.isActive) {
+    if (isMobile && kind == kPointerEventKindMouse && split.isActive) {
       final down = evtType == kMouseEventTypeDown;
       final p = split.filterMouse(Offset(x, y),
           hoverOrDown: (isMove && buttons == 0) || down,

@@ -245,7 +245,13 @@ class MobileSplitModel with ChangeNotifier {
     final v = _viewOf(g, p);
     if (v == null) return null;
     final s = remoteToScreen(remote, g.panes[p], g.displays[d], v);
-    if (paneIndexAt(s, [g.panes[p]]) == null) return null;
+    final pane = g.panes[p];
+    if (s.dx < pane.left ||
+        s.dx > pane.right ||
+        s.dy < pane.top ||
+        s.dy > pane.bottom) {
+      return null;
+    }
     return SplitPanePaint(g.panes[p], d,
         paneCanvasOrigin(g.panes[p], g.displays[d], g.union, v), v.scale);
   }
@@ -319,25 +325,23 @@ class MobileSplitModel with ChangeNotifier {
   /// - Hover and button-down pick the pane under the pointer; on the divider or in a pane's
   ///   empty margin they are dropped (and so is the rest of a press that started there).
   /// - A drag and its button-up stay with the pane where the press started, so a release
-  ///   anywhere (even on the divider) still reaches the remote, and a drag past the display's
+  ///   anywhere (even on the divider) is not dropped here, and a drag past the display's
   ///   edge continues onto the neighbouring display (moving a window across).
   Offset? filterMouse(Offset screen,
       {required bool hoverOrDown, required bool down, required bool up}) {
     final g = _geo();
     if (g == null) return screen;
     if (hoverOrDown) {
-      if (blocksPointer(screen) || !selectPaneAt(screen)) {
-        if (down) _mouseDownBlocked = true;
-        return null;
-      }
-      final v = _viewOf(g, _active);
-      if (v == null ||
-          screenToRemote(screen, g.panes[_active],
-                  g.displays[g.order[_active]], v) ==
+      final p = blocksPointer(screen) ? null : paneIndexAt(screen, g.panes);
+      final v = p == null ? null : _viewOf(g, p);
+      if (p == null ||
+          v == null ||
+          screenToRemote(screen, g.panes[p], g.displays[g.order[p]], v) ==
               null) {
         if (down) _mouseDownBlocked = true;
         return null;
       }
+      _activate(g, p);
       if (down) _mouseDownBlocked = false;
       return screen;
     }
@@ -403,14 +407,19 @@ class MobileSplitModel with ChangeNotifier {
     if (nv != v) _applyCanvas(g, _active, nv);
   }
 
-  /// [keepVisible], but only along an axis where the display is larger than the pane, so a
-  /// fitted display never slides.
+  /// [keepVisible], but an axis on which the whole display is already inside the pane is left
+  /// alone, so a fitted display never slides.
   PaneView _keepVisible(_Geo g, int pane, Offset remote, PaneView v) {
     final p = g.panes[pane];
     final d = g.displays[g.order[pane]];
     final nv = keepVisible(remote, p, d, v, margin: 24);
-    final dx = d.width * v.scale > p.width ? nv.dx : v.dx;
-    final dy = d.height * v.scale > p.height ? nv.dy : v.dy;
+    const tol = 0.5;
+    final insideX =
+        v.dx >= -tol && v.dx + d.width * v.scale <= p.width + tol;
+    final insideY =
+        v.dy >= -tol && v.dy + d.height * v.scale <= p.height + tol;
+    final dx = insideX ? v.dx : nv.dx;
+    final dy = insideY ? v.dy : nv.dy;
     if (dx == v.dx && dy == v.dy) return v;
     return PaneView(v.scale, dx, dy);
   }
