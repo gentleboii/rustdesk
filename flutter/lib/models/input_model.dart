@@ -2248,6 +2248,15 @@ class InputModel {
     bool edgeScroll = false,
   }) {
     final ffiModel = parent.target!.ffiModel;
+    final split = parent.target!.splitModel;
+    if (isMobile && split.isActive) {
+      final p = Offset(x, y);
+      if (split.blocksPointer(p)) return null;
+      // Hover and button-down pick the pane under the pointer; a drag stays in its pane.
+      if ((isMove && buttons == 0) || evtType == kMouseEventTypeDown) {
+        split.selectPaneAt(p);
+      }
+    }
     CanvasCoords canvas =
         CanvasCoords.fromCanvasModel(parent.target!.canvasModel);
     Rect? rect = ffiModel.rect;

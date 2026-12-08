@@ -3,7 +3,7 @@ name: iPad IPA
 
 on:
   push:
-    branches: [ipad-split, ipad-multi]
+    branches: [ipad-split, ipad-multi, ipad-panes]
   workflow_dispatch:
 
 permissions:
@@ -53,8 +53,13 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze --no-fatal-infos --no-fatal-warnings lib
 
+      - name: Split view geometry tests
+        working-directory: flutter
+        run: flutter test test/split_layout_test.dart
+
   build-ios:
-    needs: [generate-bridge]
+    # A failing analyze or test must not publish an IPA.
+    needs: [generate-bridge, dart-analyze]
     runs-on: macos-latest
     steps:
       - name: Export GitHub Actions cache environment variables

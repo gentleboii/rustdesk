@@ -731,6 +731,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               showGestureHelp: _showGestureHelp);
         }),
         if (showCursorPaint) CursorPaint(widget.id),
+        SplitDivider(ffi: gFFI),
         if (gFFI.ffiModel.touchMode)
           FloatingMouse(
             ffi: gFFI,
@@ -738,7 +739,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       ]);
 
   Widget getBodyForMobile() {
-    return Container(
+    return splitTouchListener(gFFI, Container(
         color: MyTheme.canvasColor,
         child: Stack(children: () {
           final paints = [
@@ -787,7 +788,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             ));
           }
           return paints;
-        }()));
+        }())));
   }
 
   Widget getBodyForDesktopWithListener() {
@@ -1244,6 +1245,20 @@ class ImagePaint extends StatelessWidget {
     }
     final adjust = c.getAdjustY();
     final rect = ffiModel.rect;
+    if (rect != null && gFFI.splitModel.isActive) {
+      final panes = gFFI.splitModel.paintLayout();
+      if (panes.isNotEmpty) {
+        return CustomPaint(
+          painter: SplitDisplayImagePainter(
+              images: m.displayImages,
+              displays: ffiModel.pi.displays,
+              isPeerLinux: ffiModel.isPeerLinux,
+              union: rect,
+              panes: panes,
+              adjustY: adjust),
+        );
+      }
+    }
     if (m.isMobileAllDisplays && m.displayImages.isNotEmpty && rect != null) {
       return CustomPaint(
         painter: MultiDisplayImagePainter(
@@ -1272,7 +1287,12 @@ class CursorPaint extends StatelessWidget {
     final m = Provider.of<CursorModel>(context);
     final c = Provider.of<CanvasModel>(context);
     final ffiModel = Provider.of<FfiModel>(context);
-    final s = c.scale;
+    final split = gFFI.splitModel;
+    final splitPaint = split.isActive ? split.paintFor(m.offset) : null;
+    if (split.isActive && splitPaint == null) return Offstage();
+    final s = splitPaint?.scale ?? c.scale;
+    final cx = splitPaint?.origin.dx ?? c.x;
+    final cy = splitPaint?.origin.dy ?? c.y;
     double hotx = m.hotx;
     double hoty = m.hoty;
     var image = m.image;
@@ -1307,8 +1327,8 @@ class CursorPaint extends StatelessWidget {
     return CustomPaint(
       painter: ImagePainter(
           image: image,
-          x: (m.x - hotx) * factor + c.x / s2,
-          y: (m.y - hoty) * factor + (c.y + adjust) / s2,
+          x: (m.x - hotx) * factor + cx / s2,
+          y: (m.y - hoty) * factor + (cy + adjust) / s2,
           scale: s2),
     );
   }

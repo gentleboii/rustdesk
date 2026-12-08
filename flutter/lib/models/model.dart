@@ -42,6 +42,7 @@ import '../common.dart';
 import '../utils/image.dart' as img;
 import '../common/widgets/dialog.dart';
 import 'input_model.dart';
+import 'mobile_split_model.dart';
 import 'platform_model.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 
@@ -2070,6 +2071,8 @@ class ImageModel with ChangeNotifier {
 
   // mobile only
   double get maxScale {
+    final splitMax = parent.target?.splitModel.activeMaxScale;
+    if (splitMax != null) return splitMax;
     final allRect = _allDisplaysRect;
     if (allRect != null) {
       final size = parent.target!.canvasModel.getSize();
@@ -2085,6 +2088,8 @@ class ImageModel with ChangeNotifier {
 
   // mobile only
   double get minScale {
+    final splitMin = parent.target?.splitModel.activeMinScale;
+    if (splitMin != null) return splitMin;
     final allRect = _allDisplaysRect;
     if (allRect != null) {
       final size = parent.target!.canvasModel.getSize();
@@ -2451,6 +2456,12 @@ class CanvasModel with ChangeNotifier {
   updateSize() => _size = getSize();
 
   updateViewStyle({refreshMousePos = true, notify = true}) async {
+    if (isMobile && (parent.target?.splitModel.isActive ?? false)) {
+      // The split view lays out its panes itself.
+      updateSize();
+      parent.target?.splitModel.fitAll();
+      return;
+    }
     final style = await bind.sessionGetViewStyle(sessionId: sessionId);
     if (style == null) {
       return;
@@ -2626,6 +2637,11 @@ class CanvasModel with ChangeNotifier {
     if (size.width == 0 || size.height == 0) {
       return;
     }
+    // Each split pane keeps its own view; following the pointer across the whole width would
+    // pan the active pane by the other pane's width.
+    if (isMobile && (parent.target?.splitModel.isActive ?? false)) {
+      return;
+    }
 
     // On mobile platforms, move the canvas with the cursor.
     final dw = getDisplayWidth() * _scale;
@@ -2785,6 +2801,10 @@ class CanvasModel with ChangeNotifier {
   }
 
   resetOffset() {
+    if (isMobile && (parent.target?.splitModel.isActive ?? false)) {
+      parent.target?.splitModel.fitAll();
+      return;
+    }
     if (isWebDesktop) {
       updateViewStyle();
     } else {
@@ -3306,6 +3326,8 @@ class CursorModel with ChangeNotifier {
   // remote physical display coordinate
   // For update pan (mobile), onOneFingerPanStart, onOneFingerPanUpdate, onHoldDragUpdate
   Rect getVisibleRect() {
+    final splitRect = parent.target?.splitModel.activeVisibleRemoteRect;
+    if (splitRect != null) return splitRect;
     final size = parent.target?.canvasModel.getSize() ??
         MediaQueryData.fromView(ui.window).size;
     final xoffset = parent.target?.canvasModel.x ?? 0;
@@ -3430,6 +3452,17 @@ class CursorModel with ChangeNotifier {
   updatePan(Offset delta, Offset localPosition, bool touchMode) async {
     if (touchMode) {
       await _handleTouchMode(delta, localPosition);
+      return;
+    }
+    final split = parent.target?.splitModel;
+    if (split != null && split.isActive) {
+      if (parent.target?.imageModel.image == null) return;
+      final pos = split.moveCursorBy(Offset(_x, _y), delta);
+      if (pos == null || (pos.dx == _x && pos.dy == _y)) return;
+      _x = pos.dx;
+      _y = pos.dy;
+      parent.target?.inputModel.moveMouse(_x, _y);
+      notifyListeners();
       return;
     }
     double dx = delta.dx;
@@ -4110,6 +4143,7 @@ class FFI {
   late final FfiModel ffiModel; // session
   late final CursorModel cursorModel; // session
   late final CanvasModel canvasModel; // session
+  late final MobileSplitModel splitModel; // session, mobile only
   late final ServerModel serverModel; // global
   late final ChatModel chatModel; // session
   late final FileModel fileModel; // session
@@ -4140,6 +4174,7 @@ class FFI {
     ffiModel = FfiModel(WeakReference(this));
     cursorModel = CursorModel(WeakReference(this));
     canvasModel = CanvasModel(WeakReference(this));
+    splitModel = MobileSplitModel(WeakReference(this));
     serverModel = ServerModel(WeakReference(this));
     chatModel = ChatModel(WeakReference(this));
     fileModel = FileModel(WeakReference(this));

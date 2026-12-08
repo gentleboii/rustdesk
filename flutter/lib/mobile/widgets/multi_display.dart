@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -6,7 +7,9 @@ import 'package:flutter/material.dart';
 import '../../common.dart';
 import '../../common/shared_state.dart';
 import '../../consts.dart';
+import '../../models/mobile_split_model.dart';
 import '../../models/model.dart';
+import '../../models/split_layout.dart';
 
 /// Draws every display's latest frame at its place in the union of all displays,
 /// under the same canvas transform the single-display painter uses.
@@ -55,6 +58,160 @@ class MultiDisplayImagePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(CustomPainter oldDelegate) => oldDelegate != this;
+}
+
+/// Draws each split pane's display, clipped to its pane, in screen coordinates.
+class SplitDisplayImagePainter extends CustomPainter {
+  SplitDisplayImagePainter({
+    required this.images,
+    required this.displays,
+    required this.isPeerLinux,
+    required this.union,
+    required this.panes,
+    required this.adjustY,
+  });
+
+  final Map<int, ui.Image> images;
+  final List<Display> displays;
+  final bool isPeerLinux;
+  final Rect union;
+  final List<SplitPanePaint> panes;
+  final double adjustY;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final p in panes) {
+      final image = images[p.display];
+      if (image == null || p.display >= displays.length) continue;
+      if (p.origin.dx.isNaN || p.origin.dy.isNaN || p.scale <= 0) continue;
+      final r = displayRect(displays[p.display], isPeerLinux);
+      final dst = Rect.fromLTWH(
+        p.origin.dx + (r.left - union.left) * p.scale,
+        p.origin.dy + adjustY + (r.top - union.top) * p.scale,
+        r.width * p.scale,
+        r.height * p.scale,
+      );
+      final paint = Paint();
+      if ((dst.width - image.width).abs() > 0.5) {
+        paint.filterQuality =
+            p.scale > 10.0 ? FilterQuality.high : FilterQuality.medium;
+      }
+      canvas.save();
+      canvas.clipRect(p.pane);
+      canvas.drawImageRect(
+          image,
+          Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+          dst,
+          paint);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(CustomPainter oldDelegate) => oldDelegate != this;
+}
+
+/// Lets the first finger on the canvas pick the split pane before the gesture code maps it.
+Widget splitTouchListener(FFI ffi, Widget child) {
+  return Listener(
+    onPointerDown: (e) {
+      if (e.kind == ui.PointerDeviceKind.mouse) return;
+      ffi.splitModel.touchDown(e.pointer, e.localPosition);
+    },
+    onPointerUp: (e) => ffi.splitModel.touchUp(e.pointer),
+    onPointerCancel: (e) => ffi.splitModel.touchUp(e.pointer),
+    child: child,
+  );
+}
+
+/// The draggable divider between the split panes. Drag it to resize, past an edge to hide a
+/// pane, double-tap it to split evenly.
+class SplitDivider extends StatefulWidget {
+  const SplitDivider({super.key, required this.ffi});
+  final FFI ffi;
+
+  @override
+  State<SplitDivider> createState() => _SplitDividerState();
+}
+
+class _SplitDividerState extends State<SplitDivider> {
+  double _startRatio = 0.5;
+  double _dragDx = 0;
+  double _width = 0;
+
+  MobileSplitModel get _split => widget.ffi.splitModel;
+
+  void _release() {
+    // The trackpad's pointer-up reaches the remote page's listener after this callback in the
+    // same dispatch; keep blocking it until that dispatch is over.
+    scheduleMicrotask(() => _split.draggingDivider = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _split,
+        widget.ffi.canvasModel,
+        widget.ffi.imageModel,
+      ]),
+      builder: (context, _) {
+        final left = _split.isActive ? _split.dividerLeft : null;
+        final width = _split.viewWidth;
+        if (left == null || width == null || width <= 0) {
+          return const Offstage();
+        }
+        return Positioned(
+          left: left,
+          top: 0,
+          bottom: 0,
+          width: MobileSplitModel.kDividerHalfWidth * 2,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.resizeColumn,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: (_) {
+                _split.draggingDivider = true;
+                _startRatio = _split.ratio;
+                _dragDx = 0;
+                _width = width;
+              },
+              onHorizontalDragUpdate: (d) {
+                _dragDx += d.delta.dx;
+                _split.setRatio(_startRatio + _dragDx / _width);
+              },
+              onHorizontalDragEnd: (_) {
+                _split.setRatio(_startRatio + _dragDx / _width,
+                    persist: true);
+                _release();
+              },
+              onHorizontalDragCancel: _release,
+              onDoubleTap: () => _split.setRatio(0.5, persist: true),
+              child: Center(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(width: 2, color: Colors.white38),
+                    Container(
+                      width: 6,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.9),
+                        borderRadius: BorderRadius.circular(3),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black38, blurRadius: 3),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// A display's rect in the union's coordinates (Linux reports physical sizes, logical origins).
@@ -129,6 +286,29 @@ Widget buildDisplayZoomRow(BuildContext context, FFI ffi) {
     );
   }
 
+  final split = ffi.splitModel;
+  if (split.isAvailable && split.enabled) {
+    final rects = pi.displays
+        .map((d) => displayRect(d, ffi.ffiModel.isPeerLinux))
+        .toList();
+    final leftDisplay = paneDisplayOrder(rects).first;
+    final splitButtons = <Widget>[
+      button(Icons.vertical_split, translate('Equal split'),
+          () => split.setRatio(0.5, persist: true)),
+    ];
+    for (var i = 0; i < pi.displays.length; ++i) {
+      splitButtons.add(button(
+          Icons.crop_square,
+          '${translate('Only')} ${i + 1}',
+          () => split.setRatio(i == leftDisplay ? 1 : 0, persist: true)));
+    }
+    splitButtons.add(button(Icons.fit_screen, translate('Fit'), split.fitAll));
+    splitButtons.add(button(Icons.view_carousel, translate('One canvas'),
+        () => split.setEnabled(false)));
+    return Wrap(
+        alignment: WrapAlignment.center, spacing: 4, children: splitButtons);
+  }
+
   final buttons = <Widget>[
     button(Icons.fit_screen, translate('Fit'), () {
       final union = ffi.ffiModel.rect;
@@ -140,6 +320,10 @@ Widget buildDisplayZoomRow(BuildContext context, FFI ffi) {
     buttons.add(button(Icons.zoom_in, '${i + 1}', () {
       zoomCanvasToRect(ffi, displayRect(d, ffi.ffiModel.isPeerLinux));
     }));
+  }
+  if (split.isAvailable) {
+    buttons.add(button(Icons.vertical_split, translate('Split view'),
+        () => split.setEnabled(true)));
   }
   return Wrap(alignment: WrapAlignment.center, spacing: 4, children: buttons);
 }
