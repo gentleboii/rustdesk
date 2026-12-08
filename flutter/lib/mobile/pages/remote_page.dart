@@ -25,6 +25,7 @@ import '../../models/shortcut_model.dart';
 import '../../utils/image.dart';
 import '../widgets/dialog.dart';
 import '../widgets/custom_scale_widget.dart';
+import '../widgets/multi_display.dart';
 
 final initText = '1' * 1024;
 
@@ -167,6 +168,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         registerToolbarShortcuts(context, widget.id, gFFI);
       }
     });
+    gFFI.imageModel.addCallbackOnFirstImage(
+        (String peerId) => autoShowAllDisplays(gFFI, peerId));
     WidgetsBinding.instance.addObserver(this);
 
     inputModel.keyboardInputAllowed = true;
@@ -1240,6 +1243,18 @@ class ImagePaint extends StatelessWidget {
       }
     }
     final adjust = c.getAdjustY();
+    final rect = ffiModel.rect;
+    if (m.isMobileAllDisplays && m.displayImages.isNotEmpty && rect != null) {
+      return CustomPaint(
+        painter: MultiDisplayImagePainter(
+            images: m.displayImages,
+            displays: ffiModel.pi.displays,
+            origin: rect.topLeft,
+            x: c.x / s,
+            y: (c.y + adjust) / s,
+            scale: s),
+      );
+    }
     return CustomPaint(
       painter: ImagePainter(
           image: m.image, x: c.x / s, y: (c.y + adjust) / s, scale: s),
@@ -1308,7 +1323,6 @@ void showOptions(
   }
   final privacyModeState = PrivacyModeState.find(id);
   if (pi.displays.length > 1 &&
-      pi.currentDisplay != kAllDisplayValue &&
       (privacyModeState.isEmpty ||
           allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value))) {
     final cur = pi.currentDisplay;
@@ -1342,6 +1356,11 @@ void showOptions(
                               i == cur ? numColorSelected : numColorUnselected,
                           fontWeight: FontWeight.bold))))));
     }
+    children.add(buildAllDisplaysButton(context, gFFI,
+        selected: cur == kAllDisplayValue,
+        selectedBg: numBgSelected,
+        selectedFg: numColorSelected,
+        unselectedFg: numColorUnselected));
     displays.add(Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Wrap(
@@ -1349,6 +1368,11 @@ void showOptions(
           spacing: 8,
           children: children,
         )));
+    if (cur == kAllDisplayValue) {
+      displays.add(Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: buildDisplayZoomRow(context, gFFI)));
+    }
   }
   if (displays.isNotEmpty) {
     displays.add(const Divider(color: MyTheme.border));

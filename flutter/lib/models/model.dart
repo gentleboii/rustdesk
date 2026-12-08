@@ -1928,7 +1928,16 @@ class VirtualMouseMode with ChangeNotifier {
 class ImageModel with ChangeNotifier {
   ui.Image? _image;
 
-  ui.Image? get image => _image;
+  // Mobile "all displays" mode: the latest frame of each display, by display index.
+  final Map<int, ui.Image> _displayImages = {};
+  Map<int, ui.Image> get displayImages => _displayImages;
+
+  ui.Image? get image =>
+      _image ?? (_displayImages.isEmpty ? null : _displayImages.values.first);
+
+  bool get isMobileAllDisplays =>
+      isMobile &&
+      parent.target?.ffiModel.pi.currentDisplay == kAllDisplayValue;
 
   String id = '';
 
@@ -2001,11 +2010,38 @@ class ImageModel with ChangeNotifier {
       image?.dispose();
       return;
     }
+    if (isMobileAllDisplays) {
+      await _updateDisplayImage(display, image);
+      return;
+    }
     await update(image);
+  }
+
+  Future<void> _updateDisplayImage(int display, ui.Image? image) async {
+    if (image == null) return;
+    if (this.image == null && parent.target != null) {
+      await initializeCursorAndCanvas(parent.target!);
+    }
+    // The mode may have changed while decoding or initializing.
+    if (!isMobileAllDisplays) {
+      image.dispose();
+      return;
+    }
+    _displayImages[display]?.dispose();
+    _displayImages[display] = image;
+    notifyListeners();
+  }
+
+  void _disposeDisplayImages() {
+    for (final img in _displayImages.values) {
+      img.dispose();
+    }
+    _displayImages.clear();
   }
 
   Future<void> update(ui.Image? image,
       {bool Function()? isCurrentSession}) async {
+    if (_displayImages.isNotEmpty && image != null) _disposeDisplayImages();
     if (_disposeIfStale(image, isCurrentSession)) return;
     if (_image == null && image != null) {
       if (isDesktop || isWebDesktop) {
@@ -2032,6 +2068,12 @@ class ImageModel with ChangeNotifier {
 
   // mobile only
   double get maxScale {
+    final allRect = _allDisplaysRect;
+    if (allRect != null) {
+      final size = parent.target!.canvasModel.getSize();
+      return max(1.5,
+          max(size.width / allRect.width, size.height / allRect.height));
+    }
     if (_image == null) return 1.5;
     final size = parent.target!.canvasModel.getSize();
     final xscale = size.width / _image!.width;
@@ -2041,11 +2083,24 @@ class ImageModel with ChangeNotifier {
 
   // mobile only
   double get minScale {
+    final allRect = _allDisplaysRect;
+    if (allRect != null) {
+      final size = parent.target!.canvasModel.getSize();
+      return min(size.width / allRect.width, size.height / allRect.height) /
+          1.5;
+    }
     if (_image == null) return 1.5;
     final size = parent.target!.canvasModel.getSize();
     final xscale = size.width / _image!.width;
     final yscale = size.height / _image!.height;
     return min(xscale, yscale) / 1.5;
+  }
+
+  Rect? get _allDisplaysRect {
+    if (!isMobileAllDisplays || _displayImages.isEmpty) return null;
+    final rect = parent.target?.ffiModel.rect;
+    if (rect == null || rect.width <= 0 || rect.height <= 0) return null;
+    return rect;
   }
 
   updateUserTextureRender() {
@@ -2064,6 +2119,7 @@ class ImageModel with ChangeNotifier {
   void disposeImage() {
     _image?.dispose();
     _image = null;
+    _disposeDisplayImages();
   }
 }
 

@@ -1231,6 +1231,8 @@ impl FlutterHandler {
         let is_multi_sessions = self.is_multi_ui_session();
         for h in self.session_handlers.read().unwrap().values() {
             // The soft renderer does not support multi-displays session for now.
+            // Mobile has no texture renderer, so its soft renderer draws every display itself.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if h.displays.len() > 1 {
                 continue;
             }

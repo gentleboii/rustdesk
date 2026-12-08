@@ -3,7 +3,7 @@ name: iPad IPA
 
 on:
   push:
-    branches: [ipad-split]
+    branches: [ipad-split, ipad-multi]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ env:
   FLUTTER_VERSION: "3.24.5"
   VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
-  RELEASE_TAG: "ipad-latest"
+  RELEASE_TAG: "${{ github.ref_name }}-latest"
 
 jobs:
   generate-bridge:
