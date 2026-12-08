@@ -16,7 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
-import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/generated_bridge.dart' show RustdeskImpl;
 import 'package:flutter_hbb/mobile/pages/remote_page.dart' show ImagePaint;
 import 'package:flutter_hbb/mobile/widgets/multi_display.dart'
     show splitTouchListener, SplitDivider;
@@ -306,7 +306,9 @@ Future<void> _prepare(WidgetTester tester,
   final ffi = gFFI.ffiModel;
   final pi = ffi.pi;
   pi.platform = kPeerPlatformWindows;
-  pi.displays.assignAll(displays ?? _configA());
+  pi.displays
+    ..clear()
+    ..addAll(displays ?? _configA());
   pi.currentDisplay = kAllDisplayValue;
   _putFrames(frames ?? _framesA());
   await ffi.updateCurDisplay(gFFI.sessionId);
