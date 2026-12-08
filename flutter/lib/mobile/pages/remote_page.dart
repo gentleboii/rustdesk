@@ -1249,10 +1249,11 @@ class ImagePaint extends StatelessWidget {
         painter: MultiDisplayImagePainter(
             images: m.displayImages,
             displays: ffiModel.pi.displays,
+            isPeerLinux: ffiModel.isPeerLinux,
             origin: rect.topLeft,
-            x: c.x / s,
-            y: (c.y + adjust) / s,
-            scale: s),
+            x: c.x / c.scale,
+            y: (c.y + adjust) / c.scale,
+            scale: c.scale),
       );
     }
     return CustomPaint(
@@ -1356,11 +1357,13 @@ void showOptions(
                               i == cur ? numColorSelected : numColorUnselected,
                           fontWeight: FontWeight.bold))))));
     }
-    children.add(buildAllDisplaysButton(context, gFFI,
-        selected: cur == kAllDisplayValue,
-        selectedBg: numBgSelected,
-        selectedFg: numColorSelected,
-        unselectedFg: numColorUnselected));
+    if (pi.isSupportMultiUiSession) {
+      children.add(buildAllDisplaysButton(context, gFFI,
+          selected: cur == kAllDisplayValue,
+          selectedBg: numBgSelected,
+          selectedFg: numColorSelected,
+          unselectedFg: numColorUnselected));
+    }
     displays.add(Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Wrap(

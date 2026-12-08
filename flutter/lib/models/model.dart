@@ -1933,7 +1933,9 @@ class ImageModel with ChangeNotifier {
   Map<int, ui.Image> get displayImages => _displayImages;
 
   ui.Image? get image =>
-      _image ?? (_displayImages.isEmpty ? null : _displayImages.values.first);
+      _image ??
+      _displayImages[parent.target?.ffiModel.pi.currentDisplay] ??
+      (_displayImages.isEmpty ? null : _displayImages.values.first);
 
   bool get isMobileAllDisplays =>
       isMobile &&
@@ -2041,7 +2043,7 @@ class ImageModel with ChangeNotifier {
 
   Future<void> update(ui.Image? image,
       {bool Function()? isCurrentSession}) async {
-    if (_displayImages.isNotEmpty && image != null) _disposeDisplayImages();
+    if (_displayImages.isNotEmpty) _disposeDisplayImages();
     if (_disposeIfStale(image, isCurrentSession)) return;
     if (_image == null && image != null) {
       if (isDesktop || isWebDesktop) {

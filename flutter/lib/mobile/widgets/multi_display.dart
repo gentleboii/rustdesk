@@ -14,6 +14,7 @@ class MultiDisplayImagePainter extends CustomPainter {
   MultiDisplayImagePainter({
     required this.images,
     required this.displays,
+    required this.isPeerLinux,
     required this.origin,
     required this.x,
     required this.y,
@@ -22,6 +23,7 @@ class MultiDisplayImagePainter extends CustomPainter {
 
   final Map<int, ui.Image> images;
   final List<Display> displays;
+  final bool isPeerLinux;
   final Offset origin;
   final double x;
   final double y;
@@ -38,12 +40,12 @@ class MultiDisplayImagePainter extends CustomPainter {
     }
     images.forEach((index, image) {
       if (index < 0 || index >= displays.length) return;
-      final d = displays[index];
+      final r = displayRect(displays[index], isPeerLinux);
       final dst = Rect.fromLTWH(
-        (x + d.x - origin.dx).toInt().toDouble(),
-        (y + d.y - origin.dy).toInt().toDouble(),
-        d.width.toDouble(),
-        d.height.toDouble(),
+        (x + r.left - origin.dx).toInt().toDouble(),
+        (y + r.top - origin.dy).toInt().toDouble(),
+        r.width,
+        r.height,
       );
       final src = Rect.fromLTWH(
           0, 0, image.width.toDouble(), image.height.toDouble());
@@ -55,13 +57,21 @@ class MultiDisplayImagePainter extends CustomPainter {
   bool shouldRepaint(CustomPainter oldDelegate) => oldDelegate != this;
 }
 
+/// A display's rect in the union's coordinates (Linux reports physical sizes, logical origins).
+Rect displayRect(Display d, bool isPeerLinux) {
+  final s = isPeerLinux ? d.scale : 1.0;
+  return Rect.fromLTWH(d.x, d.y, d.width / s, d.height / s);
+}
+
 /// Switches to all displays on the first image, unless the user picked a display.
 void autoShowAllDisplays(FFI ffi, String id) {
   final pi = ffi.ffiModel.pi;
   if (ffi.ffiModel.lastUserDisplay != null) return;
+  if (!pi.isSupportMultiUiSession) return;
   if (pi.displays.length <= 1 || pi.currentDisplay == kAllDisplayValue) return;
-  if (PrivacyModeState.find(id).isNotEmpty) return;
-  openMonitorInTheSameTab(kAllDisplayValue, ffi, pi, recordSelection: false);
+  if (PrivacyModeState.find(id).value.isNotEmpty) return;
+  openMonitorInTheSameTab(kAllDisplayValue, ffi, pi,
+      recordSelection: false, updateCursorPos: false);
 }
 
 /// Pans and zooms the canvas so that [target] (in remote coordinates) fills the view.
@@ -128,8 +138,7 @@ Widget buildDisplayZoomRow(BuildContext context, FFI ffi) {
   for (var i = 0; i < pi.displays.length; ++i) {
     final d = pi.displays[i];
     buttons.add(button(Icons.zoom_in, '${i + 1}', () {
-      zoomCanvasToRect(ffi,
-          Rect.fromLTWH(d.x, d.y, d.width.toDouble(), d.height.toDouble()));
+      zoomCanvasToRect(ffi, displayRect(d, ffi.ffiModel.isPeerLinux));
     }));
   }
   return Wrap(alignment: WrapAlignment.center, spacing: 4, children: buttons);
