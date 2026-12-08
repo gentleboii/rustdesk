@@ -2250,12 +2250,14 @@ class InputModel {
     final ffiModel = parent.target!.ffiModel;
     final split = parent.target!.splitModel;
     if (isMobile && split.isActive) {
-      final p = Offset(x, y);
-      if (split.blocksPointer(p)) return null;
-      // Hover and button-down pick the pane under the pointer; a drag stays in its pane.
-      if ((isMove && buttons == 0) || evtType == kMouseEventTypeDown) {
-        split.selectPaneAt(p);
-      }
+      final down = evtType == kMouseEventTypeDown;
+      final p = split.filterMouse(Offset(x, y),
+          hoverOrDown: (isMove && buttons == 0) || down,
+          down: down,
+          up: evtType == kMouseEventTypeUp);
+      if (p == null) return null;
+      x = p.dx;
+      y = p.dy;
     }
     CanvasCoords canvas =
         CanvasCoords.fromCanvasModel(parent.target!.canvasModel);

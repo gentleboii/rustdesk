@@ -2845,6 +2845,10 @@ class CanvasModel with ChangeNotifier {
 
   // For reset canvas to the last view style
   reset() {
+    if (isMobile && (parent.target?.splitModel.isActive ?? false)) {
+      parent.target?.splitModel.fitAll();
+      return;
+    }
     _scale = _lastViewStyle.scale;
     _devicePixelRatio = ui.window.devicePixelRatio;
     if (kIgnoreDpi && _lastViewStyle.style == kRemoteViewStyleOriginal) {
@@ -2888,6 +2892,11 @@ class CanvasModel with ChangeNotifier {
     _timerMobileFocusCanvasCursor =
         Timer(Duration(milliseconds: 100), () async {
       updateSize();
+      final split = parent.target?.splitModel;
+      if (split != null && split.isActive) {
+        split.focusCursor();
+        return;
+      }
       _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
       notifyListeners();
     });
@@ -2895,6 +2904,12 @@ class CanvasModel with ChangeNotifier {
 
   void saveMobileOffsetBeforeSoftKeyboard() {
     _timerMobileRestoreCanvasOffset?.cancel();
+    if (parent.target?.splitModel.isActive ?? false) {
+      // Split panes keep their own views; see MobileSplitModel.focusCursor.
+      _offsetBeforeMobileSoftKeyboard = null;
+      _scaleBeforeMobileSoftKeyboard = null;
+      return;
+    }
     _offsetBeforeMobileSoftKeyboard = Offset(_x, _y);
     _scaleBeforeMobileSoftKeyboard = _scale;
   }

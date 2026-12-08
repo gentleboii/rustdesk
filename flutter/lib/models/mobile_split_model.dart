@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -47,8 +48,12 @@ class MobileSplitModel with ChangeNotifier {
   static const String _kOptEnabled = 'ipad-split-view';
   static const String _kOptRatio = 'ipad-split-ratio';
 
-  /// Half of the divider's touch area, in logical pixels.
+  /// Half of the divider's width, in logical pixels. The panes leave this gap on each side of
+  /// the split, so the divider never covers remote content.
   static const double kDividerHalfWidth = 14;
+
+  /// Height of the divider's handle when a pane is collapsed and only the handle is shown.
+  static const double kCollapsedHandleHeight = 80;
 
   bool? _enabled;
   double? _ratio;
@@ -56,8 +61,10 @@ class MobileSplitModel with ChangeNotifier {
   int _active = 0;
   String _fitKey = '';
   bool _fitScheduled = false;
+  bool _wasActive = false;
   bool draggingDivider = false;
-  final Set<int> _touchPointers = {};
+  bool _mouseDownBlocked = false;
+  final Map<int, Offset> _touchPointers = {};
 
   bool get enabled =>
       _enabled ??= bind.mainGetLocalOption(key: _kOptEnabled) != 'N';
@@ -75,6 +82,13 @@ class MobileSplitModel with ChangeNotifier {
 
   /// The split view is on screen.
   bool get isActive {
+    final active = _computeActive();
+    if (active && !_wasActive) _resetSession();
+    _wasActive = active;
+    return active;
+  }
+
+  bool _computeActive() {
     final ffi = parent.target;
     if (!enabled || !isAvailable || ffi == null) return false;
     if (!ffi.imageModel.isMobileAllDisplays ||
@@ -83,6 +97,17 @@ class MobileSplitModel with ChangeNotifier {
     }
     final union = ffi.ffiModel.rect;
     return union != null && union.width > 0 && union.height > 0;
+  }
+
+  /// Every time the split view comes on screen (connect, reconnect, back to all displays), it
+  /// starts from fitted panes: nothing of an earlier session or display layout carries over.
+  void _resetSession() {
+    _fitKey = '';
+    _views[0] = null;
+    _views[1] = null;
+    _touchPointers.clear();
+    draggingDivider = false;
+    _mouseDownBlocked = false;
   }
 
   static Rect _displayRect(Display d, bool isPeerLinux) {
@@ -100,8 +125,18 @@ class MobileSplitModel with ChangeNotifier {
         .map((d) => _displayRect(d, ffi.ffiModel.isPeerLinux))
         .toList();
     if (displays.any((d) => d.width <= 0 || d.height <= 0)) return null;
-    return _Geo(size, splitPaneRects(size, ratio), displays,
-        paneDisplayOrder(displays), ffi.ffiModel.rect!);
+    final panes = splitPaneRects(size, ratio);
+    if (panes[0].width > 0 && panes[1].width > 0) {
+      // Leave the divider's gap between the panes.
+      final l = panes[0];
+      final r = panes[1];
+      panes[0] = Rect.fromLTRB(
+          l.left, l.top, max(l.left, l.right - kDividerHalfWidth), l.bottom);
+      panes[1] = Rect.fromLTRB(
+          min(r.right, r.left + kDividerHalfWidth), r.top, r.right, r.bottom);
+    }
+    return _Geo(
+        size, panes, displays, paneDisplayOrder(displays), ffi.ffiModel.rect!);
   }
 
   // Height is left out: the soft keyboard changes it, and the panes keep their views then.
@@ -168,6 +203,12 @@ class MobileSplitModel with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Makes the pane showing the cursor's display active, if it is shown.
+  void _activateCursorPane(_Geo g) {
+    final d = displayIndexAt(parent.target!.cursorModel.offset, g.displays);
+    if (d != null) _activate(g, g.paneOfDisplay(d));
+  }
+
   /// What to paint for each visible pane. Pure: safe to call during build. Schedules the
   /// first fit (or a refit after a layout change) for after the frame.
   List<SplitPanePaint> paintLayout() {
@@ -193,8 +234,8 @@ class MobileSplitModel with ChangeNotifier {
     return out;
   }
 
-  /// The pane transform for drawing something at [remote] (the cursor). Null when its display
-  /// is in a collapsed pane.
+  /// The pane transform for drawing the cursor at [remote]. Null when that point is not on
+  /// screen in its pane (collapsed pane, or panned out of view).
   SplitPanePaint? paintFor(Offset remote) {
     final g = _geo();
     if (g == null) return null;
@@ -203,6 +244,8 @@ class MobileSplitModel with ChangeNotifier {
     if (!g.paneVisible(p)) return null;
     final v = _viewOf(g, p);
     if (v == null) return null;
+    final s = remoteToScreen(remote, g.panes[p], g.displays[d], v);
+    if (paneIndexAt(s, [g.panes[p]]) == null) return null;
     return SplitPanePaint(g.panes[p], d,
         paneCanvasOrigin(g.panes[p], g.displays[d], g.union, v), v.scale);
   }
@@ -217,33 +260,92 @@ class MobileSplitModel with ChangeNotifier {
     return true;
   }
 
-  /// A finger went down on the canvas: the first one picks the pane.
+  /// A finger went down on the canvas ([screen] in canvas coordinates).
+  /// Touch mode: the first finger picks the pane under it. Mouse mode: a one-finger drag moves
+  /// the cursor, so its pane stays active; a second finger (pinch) picks the first finger's pane.
   void touchDown(int pointer, Offset screen) {
-    final first = _touchPointers.isEmpty;
-    _touchPointers.add(pointer);
-    if (first) selectPaneAt(screen);
+    _touchPointers[pointer] = screen;
+    final g = _geo();
+    if (g == null) return;
+    final touchMode = parent.target!.ffiModel.touchMode;
+    if (_touchPointers.length == 1) {
+      if (touchMode) {
+        selectPaneAt(screen);
+      } else {
+        _activateCursorPane(g);
+      }
+    } else if (_touchPointers.length == 2 && !touchMode) {
+      selectPaneAt(_touchPointers.values.first);
+    }
   }
 
   void touchUp(int pointer) => _touchPointers.remove(pointer);
 
   double? get viewWidth => _geo()?.size.width;
 
-  /// Left edge of the divider's touch area, kept on screen when a pane is collapsed.
-  double? get dividerLeft {
+  /// The divider's touch area: the gap between the panes, or a handle at the edge when a pane
+  /// is collapsed.
+  Rect? get dividerRect {
     final g = _geo();
     if (g == null) return null;
     final w = g.size.width;
-    final left = g.panes[0].right - kDividerHalfWidth;
-    if (w <= 2 * kDividerHalfWidth) return 0;
-    return left.clamp(0.0, w - 2 * kDividerHalfWidth).toDouble();
+    final h = g.size.height;
+    const dw = 2 * kDividerHalfWidth;
+    if (g.paneVisible(0) && g.paneVisible(1)) {
+      return Rect.fromLTRB(g.panes[0].right, 0, g.panes[1].left, h);
+    }
+    final left = g.paneVisible(0) ? max(0.0, w - dw) : 0.0;
+    final hh = min(h, kCollapsedHandleHeight);
+    return Rect.fromLTWH(left, (h - hh) / 2, min(dw, w), hh);
   }
 
-  /// The divider's area (or a drag on it) must not reach the remote as mouse input.
+  bool get isCollapsed {
+    final g = _geo();
+    return g != null && !(g.paneVisible(0) && g.paneVisible(1));
+  }
+
+  /// Whether [screen] is on the divider.
   bool blocksPointer(Offset screen) {
-    if (draggingDivider) return true;
-    final left = dividerLeft;
-    if (left == null) return false;
-    return screen.dx >= left && screen.dx <= left + 2 * kDividerHalfWidth;
+    final r = dividerRect;
+    return r != null &&
+        screen.dx >= r.left &&
+        screen.dx <= r.right &&
+        screen.dy >= r.top &&
+        screen.dy <= r.bottom;
+  }
+
+  /// Trackpad / mouse point filter, [screen] in canvas coordinates. Returns the point to map
+  /// through CanvasModel, or null to send nothing.
+  /// - Hover and button-down pick the pane under the pointer; on the divider or in a pane's
+  ///   empty margin they are dropped (and so is the rest of a press that started there).
+  /// - A drag and its button-up stay with the pane where the press started, so a release
+  ///   anywhere (even on the divider) still reaches the remote, and a drag past the display's
+  ///   edge continues onto the neighbouring display (moving a window across).
+  Offset? filterMouse(Offset screen,
+      {required bool hoverOrDown, required bool down, required bool up}) {
+    final g = _geo();
+    if (g == null) return screen;
+    if (hoverOrDown) {
+      if (blocksPointer(screen) || !selectPaneAt(screen)) {
+        if (down) _mouseDownBlocked = true;
+        return null;
+      }
+      final v = _viewOf(g, _active);
+      if (v == null ||
+          screenToRemote(screen, g.panes[_active],
+                  g.displays[g.order[_active]], v) ==
+              null) {
+        if (down) _mouseDownBlocked = true;
+        return null;
+      }
+      if (down) _mouseDownBlocked = false;
+      return screen;
+    }
+    if (_mouseDownBlocked || draggingDivider) {
+      if (up) _mouseDownBlocked = false;
+      return null;
+    }
+    return screen;
   }
 
   void setRatio(double r, {bool persist = false}) {
@@ -266,11 +368,51 @@ class MobileSplitModel with ChangeNotifier {
     if (v) {
       fitAll();
     } else {
-      // Back to one canvas over all displays.
-      parent.target?.canvasModel.isMobileCanvasChanged = false;
-      parent.target?.canvasModel.updateViewStyle();
+      _fitUnion();
     }
     notifyListeners();
+  }
+
+  /// Back to one canvas over all displays, fitted and centered.
+  void _fitUnion() {
+    final ffi = parent.target;
+    final union = ffi?.ffiModel.rect;
+    if (ffi == null || union == null || union.width <= 0 || union.height <= 0) {
+      return;
+    }
+    final c = ffi.canvasModel;
+    final size = c.getSize();
+    if (size.width <= 0 || size.height <= 0) return;
+    final s = min(size.width / union.width, size.height / union.height);
+    c.isMobileCanvasChanged = false;
+    c.update((size.width - union.width * s) / 2,
+        (size.height - union.height * s) / 2, s);
+  }
+
+  /// Soft keyboard shown: pan the cursor's pane so the cursor stays above the keyboard.
+  void focusCursor() {
+    final g = _geo();
+    if (g == null) return;
+    _activateCursorPane(g);
+    final cursor = parent.target!.cursorModel.offset;
+    final d = g.order[_active];
+    if (displayIndexAt(cursor, g.displays) != d) return;
+    final v = _viewOf(g, _active);
+    if (v == null) return;
+    final nv = _keepVisible(g, _active, cursor, v);
+    if (nv != v) _applyCanvas(g, _active, nv);
+  }
+
+  /// [keepVisible], but only along an axis where the display is larger than the pane, so a
+  /// fitted display never slides.
+  PaneView _keepVisible(_Geo g, int pane, Offset remote, PaneView v) {
+    final p = g.panes[pane];
+    final d = g.displays[g.order[pane]];
+    final nv = keepVisible(remote, p, d, v, margin: 24);
+    final dx = d.width * v.scale > p.width ? nv.dx : v.dx;
+    final dy = d.height * v.scale > p.height ? nv.dy : v.dy;
+    if (dx == v.dx && dy == v.dy) return v;
+    return PaneView(v.scale, dx, dy);
   }
 
   /// Scale bounds while zooming the active pane.
@@ -316,8 +458,7 @@ class MobileSplitModel with ChangeNotifier {
     _activate(g, pane);
     final v = _viewOf(g, pane);
     if (v != null) {
-      final nv = keepVisible(m.pos, g.panes[pane], g.displays[m.display], v,
-          margin: 24);
+      final nv = _keepVisible(g, pane, m.pos, v);
       if (nv != v) _applyCanvas(g, pane, nv);
     }
     return m.pos;

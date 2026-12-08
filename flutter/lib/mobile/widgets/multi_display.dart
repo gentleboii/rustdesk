@@ -97,7 +97,7 @@ class SplitDisplayImagePainter extends CustomPainter {
             p.scale > 10.0 ? FilterQuality.high : FilterQuality.medium;
       }
       canvas.save();
-      canvas.clipRect(p.pane);
+      canvas.clipRect(p.pane.shift(Offset(0, adjustY)));
       canvas.drawImageRect(
           image,
           Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
@@ -116,7 +116,8 @@ Widget splitTouchListener(FFI ffi, Widget child) {
   return Listener(
     onPointerDown: (e) {
       if (e.kind == ui.PointerDeviceKind.mouse) return;
-      ffi.splitModel.touchDown(e.pointer, e.localPosition);
+      ffi.splitModel.touchDown(e.pointer,
+          e.localPosition - Offset(0, ffi.canvasModel.getAdjustY()));
     },
     onPointerUp: (e) => ffi.splitModel.touchUp(e.pointer),
     onPointerCancel: (e) => ffi.splitModel.touchUp(e.pointer),
@@ -148,6 +149,12 @@ class _SplitDividerState extends State<SplitDivider> {
   }
 
   @override
+  void dispose() {
+    _split.draggingDivider = false;
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -156,16 +163,14 @@ class _SplitDividerState extends State<SplitDivider> {
         widget.ffi.imageModel,
       ]),
       builder: (context, _) {
-        final left = _split.isActive ? _split.dividerLeft : null;
+        final rect = _split.isActive ? _split.dividerRect : null;
         final width = _split.viewWidth;
-        if (left == null || width == null || width <= 0) {
+        if (rect == null || width == null || width <= 0) {
           return const Offstage();
         }
-        return Positioned(
-          left: left,
-          top: 0,
-          bottom: 0,
-          width: MobileSplitModel.kDividerHalfWidth * 2,
+        final collapsed = _split.isCollapsed;
+        return Positioned.fromRect(
+          rect: rect,
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeColumn,
             child: GestureDetector(
@@ -191,7 +196,8 @@ class _SplitDividerState extends State<SplitDivider> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    Container(width: 2, color: Colors.white38),
+                    if (!collapsed)
+                      Container(width: 2, color: Colors.white38),
                     Container(
                       width: 6,
                       height: 48,
