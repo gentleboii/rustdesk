@@ -15,7 +15,7 @@ use winapi::{
     },
     um::{
         handleapi::CloseHandle,
-        libloaderapi::{GetModuleHandleA, GetProcAddress},
+        libloaderapi::{GetModuleHandleA, GetProcAddress, LoadLibraryA},
         memoryapi::{VirtualAllocEx, WriteProcessMemory},
         processthreadsapi::{
             CreateProcessAsUserW, QueueUserAPC, ResumeThread, TerminateProcess,
@@ -327,6 +327,8 @@ impl PrivacyModeImpl {
     #[inline]
     pub fn stop(&mut self) {
         self.handlers.reset();
+        // The overlay process may be gone before it could show the local pointer again.
+        restore_local_cursor();
     }
 
     fn show_privacy_windows(&mut self, conn_id: i32, hook_input: bool) -> ResultType<()> {
@@ -520,6 +522,36 @@ fn filter_visible_hwnds(hwnds: &[HWND]) -> Vec<HWND> {
         .copied()
         .filter(|hwnd| unsafe { FALSE != IsWindowVisible(*hwnd) })
         .collect()
+}
+
+/// Personal build: WindowInjection.dll hides the local mouse pointer while the overlay is shown
+/// and shows it again when the overlay is hidden. This covers the overlay process being killed first.
+fn restore_local_cursor() {
+    type MagInitializeFn = unsafe extern "system" fn() -> BOOL;
+    type MagShowSystemCursorFn = unsafe extern "system" fn(BOOL) -> BOOL;
+    let (Ok(lib), Ok(init_name), Ok(show_name)) = (
+        CString::new("Magnification.dll"),
+        CString::new("MagInitialize"),
+        CString::new("MagShowSystemCursor"),
+    ) else {
+        return;
+    };
+    unsafe {
+        let module = LoadLibraryA(lib.as_ptr());
+        if module.is_null() {
+            return;
+        }
+        let init = GetProcAddress(module, init_name.as_ptr());
+        let show = GetProcAddress(module, show_name.as_ptr());
+        if init.is_null() || show.is_null() {
+            return;
+        }
+        let init: MagInitializeFn = std::mem::transmute(init);
+        let show: MagShowSystemCursorFn = std::mem::transmute(show);
+        if init() != FALSE && show(TRUE) == FALSE {
+            log::warn!("Failed to show the local cursor: {}", Error::last_os_error());
+        }
+    }
 }
 
 fn set_privacy_windows_visible(hwnds: &[HWND], show: bool) -> ResultType<usize> {

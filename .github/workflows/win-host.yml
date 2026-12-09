@@ -33,18 +33,60 @@ jobs:
     steps:
       - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
 
-      - name: Build WindowInjection.dll (black overlay, no picture)
+      - name: Build WindowInjection.dll (black overlay, no picture, hidden local pointer)
         shell: pwsh
         run: |
           git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
           cd RustDeskTempTopMostWindow
           git checkout ecd8d6a139eee76845ea66423fb739af450fda90
           $src = 'WindowInjection/dllmain.cpp'
-          $text = Get-Content -Raw $src
-          $needle = 'graphics.DrawImage(bitmap, dest);'
-          $count = ([regex]::Matches($text, [regex]::Escape($needle))).Count
-          if ($count -ne 1) { throw "Expected one '$needle' in $src, found $count" }
-          Set-Content -NoNewline -Path $src -Value $text.Replace($needle, '// Personal build: keep the overlay plain black.')
+          $script:text = Get-Content -Raw $src
+          function Set-PatchOnce([string]$needle, [string]$replacement) {
+            $count = ([regex]::Matches($script:text, [regex]::Escape($needle))).Count
+            if ($count -ne 1) { throw "Expected one '$needle' in $src, found $count" }
+            $script:text = $script:text.Replace($needle, $replacement)
+          }
+          Set-PatchOnce 'graphics.DrawImage(bitmap, dest);' '// Personal build: keep the overlay plain black.'
+          # Personal build: hide the local mouse pointer while the overlay is shown.
+          $helper = @'
+
+          // Personal build: hide the local mouse pointer while the overlay is shown.
+          static bool g_local_cursor_hidden = false;
+
+          static void SetLocalCursorHidden(bool hidden)
+          {
+          	typedef BOOL(WINAPI* MagInitializeFn)();
+          	typedef BOOL(WINAPI* MagShowSystemCursorFn)(BOOL);
+          	static MagShowSystemCursorFn showSystemCursor = nullptr;
+          	static bool loaded = false;
+          	if (hidden == g_local_cursor_hidden)
+          	{
+          		return;
+          	}
+          	if (!loaded)
+          	{
+          		loaded = true;
+          		HMODULE magnification = LoadLibraryW(L"Magnification.dll");
+          		if (magnification != nullptr)
+          		{
+          			auto initialize = reinterpret_cast<MagInitializeFn>(GetProcAddress(magnification, "MagInitialize"));
+          			if (initialize != nullptr && FALSE != initialize())
+          			{
+          				showSystemCursor = reinterpret_cast<MagShowSystemCursorFn>(GetProcAddress(magnification, "MagShowSystemCursor"));
+          			}
+          		}
+          	}
+          	if (showSystemCursor != nullptr && FALSE != showSystemCursor(hidden ? FALSE : TRUE))
+          	{
+          		g_local_cursor_hidden = hidden;
+          	}
+          }
+          '@
+          $pragma = '#pragma comment(lib, "gdi32.lib")'
+          Set-PatchOnce $pragma ($pragma + "`n" + $helper)
+          Set-PatchOnce 'g_privacy_windows_visible = visible;' "g_privacy_windows_visible = visible;`n`tSetLocalCursorHidden(visible);"
+          Set-PatchOnce 'g_shutting_down_windows = true;' "SetLocalCursorHidden(false);`n`t`tg_shutting_down_windows = true;"
+          Set-Content -NoNewline -Path $src -Value $script:text
           msbuild WindowInjection/WindowInjection.vcxproj -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
