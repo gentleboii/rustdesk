@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
 
-      - name: Build WindowInjection.dll (black overlay, no picture, hidden local pointer)
+      - name: Build WindowInjection.dll (black overlay with caption, hidden local pointer)
         shell: pwsh
         run: |
           git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow RustDeskTempTopMostWindow
@@ -46,7 +46,20 @@ jobs:
             if ($count -ne 1) { throw "Expected one '$needle' in $src, found $count" }
             $script:text = $script:text.Replace($needle, $replacement)
           }
-          Set-PatchOnce 'graphics.DrawImage(bitmap, dest);' '// Personal build: keep the overlay plain black.'
+          # Personal build: plain black overlay with a small caption at the bottom instead of the picture.
+          $caption = @'
+          const Gdiplus::FontFamily jhenghei(L"Microsoft JhengHei UI");
+          		const Gdiplus::FontFamily* family = jhenghei.IsAvailable() ? &jhenghei : Gdiplus::FontFamily::GenericSansSerif();
+          		const Gdiplus::Font font(family, 18.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+          		const Gdiplus::SolidBrush brush(Gdiplus::Color(255, 110, 110, 110));
+          		Gdiplus::StringFormat format;
+          		format.SetAlignment(Gdiplus::StringAlignmentCenter);
+          		graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+          		const Gdiplus::RectF caption(0.0f, client_h - 56.0f, client_w, 32.0f);
+          		// "Remote control in progress" in Traditional Chinese.
+          		graphics.DrawString(L"\u9060\u7aef\u63a7\u5236\u4e2d", -1, &font, caption, &format, &brush);
+          '@
+          Set-PatchOnce 'graphics.DrawImage(bitmap, dest);' $caption.TrimEnd()
           # Personal build: hide the local mouse pointer while the overlay is shown.
           $helper = @'
 
